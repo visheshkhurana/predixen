@@ -162,17 +162,75 @@ function isPrivateAddress(ip: string): boolean {
   return false;
 }
 
-/** Left-most public address in X-Forwarded-For, else the socket address. */
+function normalizeHop(raw: string): string {
+  return raw.trim().replace(/^\[|\]$/g, "").replace(/^::ffff:/, "");
+}
+
+/**
+ * The TCP peer is this process, not Railway's edge.
+ *
+ * Node reports an IPv4 connection to 127.0.0.1 as ::ffff:127.0.0.1 on a
+ * dual-stack listener. That is still loopback.
+ */
+function isLoopbackPeer(raw: string): boolean {
+  const ip = normalizeHop(raw).toLowerCase();
+  return ip === "127.0.0.1" || ip === "::1";
+}
+
+function xffHops(value: string | string[] | undefined): string[] {
+  if (typeof value === "string") return value.split(",");
+  if (Array.isArray(value)) return value;
+  return [];
+}
+
+/**
+ * Railway writes one address into X-Real-IP. A list is not that header.
+ * Returns "" when the header is absent or not a single address.
+ */
+function edgeClientIp(value: string | string[] | undefined): string {
+  const raw =
+    typeof value === "string"
+      ? value
+      : Array.isArray(value) && value.length === 1
+        ? value[0]
+        : "";
+  if (!raw || raw.includes(",")) return "";
+  return normalizeHop(raw);
+}
+
+/**
+ * Address the country gate looks up.
+ *
+ * On Railway, use the edge-set `X-Real-IP`. The public HTTP edge overwrites
+ * that header with the connecting client and discards a caller-supplied
+ * value (docs: "X-Real-IP for identifying client's remote IP"). The
+ * right-most `X-Forwarded-For` hop is not the visitor: `trust proxy` 1 makes
+ * `req.ip` that hop, and in production it was the shared edge (152.233.10.4)
+ * for every distinct client. Railway also does not promise a fixed number of
+ * `X-Forwarded-For` hops, so the gate does not parse that chain for traffic
+ * that arrived from the edge.
+ *
+ * A loopback peer (127.0.0.1, ::1, or IPv4-mapped ::ffff:127.0.0.1) did not
+ * pass through the edge. Internal health probes present the client as the
+ * left-most public `X-Forwarded-For` entry, and only that peer may do so.
+ * Any other peer with no single `X-Real-IP` falls back to the socket
+ * address, which the caller cannot set.
+ */
 export function clientIp(req: Request): string {
-  const xff = req.headers["x-forwarded-for"];
-  const chain =
-    typeof xff === "string" ? xff.split(",") : Array.isArray(xff) ? xff : [];
-  for (const hop of chain) {
-    const ip = hop.trim().replace(/^\[|\]$/g, "").replace(/^::ffff:/, "");
-    if (ip && !isPrivateAddress(ip)) return ip;
+  const socketRaw = req.socket?.remoteAddress || "";
+  const socket = normalizeHop(socketRaw);
+
+  if (isLoopbackPeer(socketRaw)) {
+    for (const hop of xffHops(req.headers["x-forwarded-for"])) {
+      const ip = normalizeHop(hop);
+      if (ip && !isPrivateAddress(ip)) return ip;
+    }
+    return socket;
   }
-  const direct = (req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
-  return direct;
+
+  const real = edgeClientIp(req.headers["x-real-ip"]);
+  if (real) return real;
+  return socket;
 }
 
 function hasSessionCookie(req: Request): boolean {
