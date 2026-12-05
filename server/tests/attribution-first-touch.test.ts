@@ -260,6 +260,11 @@ test("register and join keep the query, and Google reads the same first-touch st
   assert.match(app, /path="\/apply"[\s\S]{0,220}Redirect to="\/signup"/);
   assert.match(signupPage, /rememberFirstTouchFromSearch\(window\.location\.search\)/);
   assert.match(authPage, /googleOAuthStartQuery\(readFirstTouchAttribution\(\), distinctId\)/);
+  const xads = readFileSync("client/src/lib/xads.ts", "utf8");
+  const eventIds = xads.slice(xads.indexOf("const EVENT_IDS"), xads.indexOf("let loaded"));
+  assert.match(eventIds, /sim_signup_cta_click:/);
+  assert.match(eventIds, /VITE_X_EVENT_SIM_SIGNUP_CTA_CLICK/);
+  assert.match(eventIds, /VITE_X_EVENT_CTA_CLICK/);
   assert.match(api, /\.\.\.readFirstTouchAttribution\(\)/);
 });
 

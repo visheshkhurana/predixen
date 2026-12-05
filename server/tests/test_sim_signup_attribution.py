@@ -51,6 +51,16 @@ def test_signup_aliases_keep_the_query_and_capture_it_when_the_store_is_empty():
     assert '<AuthPage initialTab="register" />' in signup
 
 
+def test_simulator_click_is_an_x_conversion():
+    src = read("client/src/lib/xads.ts")
+    assert "sim_signup_cta_click:" in src
+    assert "VITE_X_EVENT_SIM_SIGNUP_CTA_CLICK" in src
+    assert "VITE_X_EVENT_CTA_CLICK" in src
+    # Unmapped steps return before twq. This step must be in EVENT_IDS.
+    block = src[src.index("const EVENT_IDS") : src.index("let loaded")]
+    assert "sim_signup_cta_click" in block
+
+
 def test_email_and_google_signup_read_the_same_first_touch_store():
     api = read("client/src/api/client.ts")
     register = api[api.index("register:") : api.index("login:")]

@@ -6,6 +6,9 @@
 // Env:
 //   VITE_X_PIXEL_ID      the "o..." id from X Events Manager (e.g. "oabc1")
 //   VITE_X_EVENT_<STEP>  per-conversion event id, e.g. VITE_X_EVENT_SIGN_UP
+//   VITE_X_EVENT_SIM_SIGNUP_CTA_CLICK  optional. Until it is set, the
+//                        simulator signup click uses VITE_X_EVENT_CTA_CLICK
+//                        so the step is not dropped when X Ads is already on.
 //
 // X's event ids are minted per conversion event inside Events Manager and look
 // like `tw-<pixel>-<event>`. They cannot be derived from the pixel id, which is
@@ -18,6 +21,10 @@ const PIXEL_ID = import.meta.env.VITE_X_PIXEL_ID as string | undefined;
 /** Funnel step → X conversion event id. Missing entries are simply not sent. */
 const EVENT_IDS: Record<string, string | undefined> = {
   cta_click: import.meta.env.VITE_X_EVENT_CTA_CLICK,
+  // Same conversion as cta_click unless a dedicated X event id is configured.
+  sim_signup_cta_click:
+    import.meta.env.VITE_X_EVENT_SIM_SIGNUP_CTA_CLICK ||
+    import.meta.env.VITE_X_EVENT_CTA_CLICK,
   signup_view: import.meta.env.VITE_X_EVENT_SIGNUP_VIEW,
   signup_start: import.meta.env.VITE_X_EVENT_SIGNUP_START,
   sign_up: import.meta.env.VITE_X_EVENT_SIGN_UP,
