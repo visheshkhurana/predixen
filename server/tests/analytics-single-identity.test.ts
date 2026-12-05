@@ -240,8 +240,12 @@ test("lead forms and signup pass the browser distinct_id when they have one", ()
   assert.match(optIn, /distinct_id:\s*distinctId/);
   assert.match(auth, /getBrowserDistinctId\(/);
   assert.match(auth, /api\.auth\.register\([^)]*distinctId/);
-  assert.match(auth, /params\.set\(\s*['"]distinct_id['"]/);
+  // Google start builds its query in attribution.ts. The distinct_id still
+  // rides on that URL; it is no longer set inline in auth.tsx.
+  assert.match(auth, /googleOAuthStartQuery\(readFirstTouchAttribution\(\), distinctId\)/);
   assert.match(auth, /\/api\/auth\/\$\{provider\}\/start/);
+  const attribution = readFileSync("client/src/lib/attribution.ts", "utf8");
+  assert.match(attribution, /params\.set\(\s*['"]distinct_id['"]/);
   assert.match(api, /distinct_id:\s*distinctId/);
 });
 

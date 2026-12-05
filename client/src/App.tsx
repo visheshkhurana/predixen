@@ -24,7 +24,7 @@ import { TrialBanner, PaywallGate } from "@/components/PaywallGate";
 import { useFounderStore } from "@/store/founderStore";
 import { withGtagPage } from "@/lib/analytics-url";
 import { isDemoEmail } from "@/lib/demo";
-import { captureFirstTouchAttribution } from "@/lib/attribution";
+import { captureFirstTouchAttribution, rememberFirstTouchFromSearch, withIncomingSearch } from "@/lib/attribution";
 import { initPostHog, identifyUser, resetUser, trackPageView, trackEvent } from "@/lib/posthog";
 import { SessionRecordingSync } from "@/components/SessionRecordingSync";
 import { initXAds } from "@/lib/xads";
@@ -316,6 +316,16 @@ function PublicOrAuthHome() {
   );
 }
 
+// /register and /join land on the register form at /signup. The query string
+// comes with them (UTM tags, industry, invite) and is copied into the
+// first-touch store when that store is still empty. /signup itself is the
+// form, not a redirect to /auth.
+function RedirectToSignupKeepingSearch() {
+  const search = typeof window === "undefined" ? "" : window.location.search;
+  rememberFirstTouchFromSearch(search);
+  return <Redirect to={withIncomingSearch("/signup", search)} />;
+}
+
 function Router() {
   return (
     <SessionRecordingSync>
@@ -380,10 +390,10 @@ function Router() {
         {() => <Redirect to="/auth" />}
       </Route>
       <Route path="/register">
-        {() => <Redirect to="/signup" />}
+        {() => <RedirectToSignupKeepingSearch />}
       </Route>
       <Route path="/join">
-        {() => <Redirect to="/signup" />}
+        {() => <RedirectToSignupKeepingSearch />}
       </Route>
       {/* cleya.ai leftover traffic (#44 defer). No matching/referral/apply
           product exists — send visitors to a live marketing page, not 404. */}

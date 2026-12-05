@@ -17,7 +17,7 @@ import { trackFunnel } from '@/lib/funnel';
 import { withGtagPage } from '@/lib/analytics-url';
 import { readNextFromSearch } from "@/lib/loginNext";
 import { getBrowserDistinctId } from '@/lib/posthog';
-import { readFirstTouchAttribution } from '@/lib/attribution';
+import { googleOAuthStartQuery, readFirstTouchAttribution } from '@/lib/attribution';
 import {
   forgotPasswordAccepted,
   forgotPasswordFailureCopy,
@@ -379,15 +379,10 @@ export default function AuthPage({
   const handleSocialLogin = async (provider: 'google') => {
     setSocialLoadingProvider(provider);
     const distinctId = await getBrowserDistinctId();
-    const params = new URLSearchParams();
-    if (distinctId) params.set('distinct_id', distinctId);
     // First-touch campaign rides along so a Google signup is attributed like an
     // email one; the server keeps it beside the OAuth state, not in Google's URL.
-    for (const [key, value] of Object.entries(readFirstTouchAttribution())) {
-      if (value) params.set(key, String(value));
-    }
-    const qs = params.toString();
-    window.location.assign(`/api/auth/${provider}/start${qs ? `?${qs}` : ''}`);
+    const qs = googleOAuthStartQuery(readFirstTouchAttribution(), distinctId);
+    window.location.assign(`/api/auth/${provider}/start${qs}`);
   };
 
   // A founder arriving from /for/d2c (or who picked D2C on the homepage)

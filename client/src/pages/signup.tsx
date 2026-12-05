@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { Loader2 } from "lucide-react";
 import { useSEO } from "@/lib/seo";
 import { industryParam, storeIndustry } from "@/lib/industryPicker";
+import { rememberFirstTouchFromSearch } from "@/lib/attribution";
 
 /**
  * /signup — the create-account page, and it can now create an account.
@@ -38,6 +39,9 @@ export default function SignupPage() {
   useEffect(() => {
     const industry = industryParam(window.location.search);
     if (industry) storeIndustry(industry);
+    // A client navigation to /signup?utm_* arrives after first-touch was
+    // already stored as empty. Fill that store; an existing campaign stays.
+    rememberFirstTouchFromSearch(window.location.search);
   }, []);
 
   useSEO({

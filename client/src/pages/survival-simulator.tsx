@@ -25,6 +25,11 @@ import {
 import { Helmet } from "react-helmet-async";
 import { useToast } from "@/hooks/use-toast";
 import { trackFunnel } from "@/lib/funnel";
+import {
+  rememberFirstTouchIfEmpty,
+  SIMULATOR_SIGNUP_ATTRIBUTION,
+  withIncomingSearch,
+} from "@/lib/attribution";
 
 // 999 is the engine's "revenue covers costs" sentinel; never show "999mo".
 function runwayLabel(value: number, unit = "mo"): string {
@@ -705,6 +710,17 @@ function ShareResultPanel({ results }: { results: SimResults }) {
   );
 }
 
+function openSimulatorSignup(
+  cta: "header" | "growth_gate",
+  navigate: (to: string) => void,
+) {
+  // Landing on this page stored an empty first touch. Fill it before the
+  // navigation, unless a campaign URL already wrote tags.
+  rememberFirstTouchIfEmpty(SIMULATOR_SIGNUP_ATTRIBUTION);
+  trackFunnel("sim_signup_cta_click", { cta, sim_run_count: getSimCount() });
+  navigate(withIncomingSearch("/signup", "?utm_source=survival_simulator&utm_campaign=sim_to_account"));
+}
+
 function GrowthGate() {
   const [, navigate] = useLocation();
   return (
@@ -721,7 +737,7 @@ function GrowthGate() {
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Button
             className="bg-gradient-to-r from-primary to-violet-600"
-            onClick={() => navigate("/signup?utm_source=survival_simulator&utm_campaign=sim_to_account")}
+            onClick={() => openSimulatorSignup("growth_gate", navigate)}
             data-testid="button-create-account"
           >
             Create Free Account <ArrowRight className="h-4 w-4 ml-2" />
@@ -897,7 +913,7 @@ export default function SurvivalSimulatorPage() {
               <Button variant="ghost" size="sm" onClick={() => navigate("/auth")} data-testid="button-header-login">
                 Log in
               </Button>
-              <Button size="sm" onClick={() => navigate("/signup?utm_source=survival_simulator&utm_campaign=sim_to_account")} className="bg-primary" data-testid="button-header-signup">
+              <Button size="sm" onClick={() => openSimulatorSignup("header", navigate)} className="bg-primary" data-testid="button-header-signup">
                 Sign up free
               </Button>
             </div>

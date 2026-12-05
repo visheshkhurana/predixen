@@ -58,6 +58,24 @@ test("public event properties allow only calculator, location, host, and known e
   assert.equal("survival_12m" in safe, false);
 });
 
+test("sim_signup_cta_click keeps cta and the run count, and still drops calculator numbers", () => {
+  const safe = publicEventProperties({
+    cta: "header",
+    sim_run_count: 2,
+    runway_months: 14,
+    grade: "B",
+    survival_12m: 62,
+  });
+  assert.deepEqual(safe, { cta: "header", sim_run_count: 2 });
+  assert.deepEqual(publicEventProperties({ cta: "growth_gate", sim_run_count: 0 }), {
+    cta: "growth_gate",
+    sim_run_count: 0,
+  });
+  assert.deepEqual(publicEventProperties({ cta: "footer", sim_run_count: -1 }), {});
+  assert.deepEqual(publicEventProperties({ cta: "header", sim_run_count: 1.5 }), { cta: "header" });
+  assert.deepEqual(publicEventProperties({ sim_run_count: 10001 }), {});
+});
+
 test("enum keys reject values outside the known set, and emails never pass", () => {
   const safe = publicEventProperties({
     method: "stripe_checkout",
