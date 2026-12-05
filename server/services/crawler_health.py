@@ -38,11 +38,12 @@ silently meaningless:
    reassuring one.
 
 Tier 2 works by claiming the disallowed-country address in X-Forwarded-For.
-That only holds where no edge is in front: the Railway edge appends the address
-it saw to the RIGHT of whatever the caller sent, and the app now reads the
-right-most entry (the edge's) — a forged header at the public URL is ignored,
-by design. So the control and tier-2 probes talk to the app directly on
-loopback, where the socket is the trusted hop and the header is the client
+The country gate reads the left-most public address in that header
+(`clientIp` in server/middleware/geoRestrict.ts), which the caller controls.
+The Railway edge appends the address it saw to the RIGHT of the caller's
+value; this gate does not read that right-most hop, so a forged left-most
+entry is not ignored. The control and tier-2 probes talk to the app directly
+on loopback anyway, with no edge in front, so the header is the only client
 address. Same middleware, same gate, same dataset; tier 1 still probes the
 public URL through the edge.
 
@@ -283,8 +284,18 @@ async def run_crawler_health_loop(interval_seconds: int = 86400) -> None:
     while True:
         try:
             report = await asyncio.to_thread(check_crawler_health)
-            if report.status != "ok":
+            # Email only when a crawler probe actually failed. gate-inactive
+            # (and any other non-ok status) means the check could not prove a
+            # block — usually GEO_RESTRICTION_ENABLED is off — and a daily
+            # email for that drowns the alert that means ads are at risk.
+            if report.status == "failed":
                 await _send_alert(report)
+            elif report.status != "ok":
+                logger.warning(
+                    "[crawler-health] status %s — no alert email (sent only when a crawler probe fails)%s",
+                    report.status,
+                    f": {report.note}" if report.note else "",
+                )
         except Exception:  # noqa: BLE001
             logger.exception("[crawler-health] check itself failed")
         await asyncio.sleep(interval_seconds)
