@@ -13,7 +13,8 @@ import type { Server } from "http";
 import { readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { geoRestrict } from "../middleware/geoRestrict";
+import { clientIp, geoRestrict } from "../middleware/geoRestrict";
+import type { Request } from "express";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -245,8 +246,47 @@ test("fails open on private, missing and malformed addresses", async () => {
 });
 
 test("reads the client from the left of a proxy chain", async () => {
+  // This server's peer is loopback, which is the health-probe path: the
+  // left-most public X-Forwarded-For entry is the client. A non-loopback
+  // peer does not take this path — see the clientIp tests below.
   assert.equal(await status("/", { "x-forwarded-for": `${IP.china}, 10.0.0.5` }), 403);
   assert.equal(await status("/", { "x-forwarded-for": `${IP.us}, 10.0.0.5` }), 200);
+});
+
+function requestFrom(peer: string, headers: Record<string, string | string[]> = {}): Request {
+  return { headers, socket: { remoteAddress: peer } } as unknown as Request;
+}
+
+test("spoofed XFF with a real x-real-ip uses x-real-ip", () => {
+  // Railway's proxy is the socket peer (not loopback). A caller-supplied
+  // left-most X-Forwarded-For must not choose the country.
+  for (const peer of ["100.64.0.8", "152.233.10.4"]) {
+    const ip = clientIp(
+      requestFrom(peer, {
+        "x-forwarded-for": `${IP.us}, ${IP.china}`,
+        "x-real-ip": IP.china,
+      }),
+    );
+    assert.equal(ip, IP.china, peer);
+  }
+});
+
+test("a loopback probe with XFF uses the forwarded address", () => {
+  for (const peer of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+    const ip = clientIp(
+      requestFrom(peer, {
+        "x-forwarded-for": IP.china,
+        "x-real-ip": IP.us,
+      }),
+    );
+    assert.equal(ip, IP.china, peer);
+  }
+});
+
+test("no forwarding headers uses the socket address", () => {
+  assert.equal(clientIp(requestFrom("203.0.113.50")), "203.0.113.50");
+  assert.equal(clientIp(requestFrom("::ffff:203.0.113.50")), "203.0.113.50");
+  assert.equal(clientIp(requestFrom("127.0.0.1")), "127.0.0.1");
 });
 
 test("the kill switch disables the gate", async () => {
