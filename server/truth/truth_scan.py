@@ -21,8 +21,8 @@ def validate_metrics(metrics: Dict[str, Any], latest_financial: FinancialRecord)
         "missing_data": []
     }
     
-    net_burn = metrics.get("net_burn", 0)
-    revenue = latest_financial.revenue if latest_financial else 0
+    net_burn = metrics.get("net_burn") or 0
+    revenue = (latest_financial.revenue or 0) if latest_financial else 0
     cash_balance = latest_financial.cash_balance if latest_financial else 0
     
     if net_burn < 0 and abs(net_burn) > 10_000_000 and revenue < 1_000_000:
@@ -136,15 +136,25 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
         metrics["other_costs"] = latest.other_costs
         metrics["cash_balance"] = latest.cash_balance
         
-        # Include all expense components in total_costs, including marketing_expense
+        # Include all expense components in total_costs, including marketing_expense.
+        # These columns are nullable (default 0). A missing bucket is not entered,
+        # so it adds as 0 — same as marketing_expense and the expense breakdown
+        # below. Leaving a None in the sum crashes the refresh.
         marketing_expense = getattr(latest, 'marketing_expense', None) or 0
-        total_costs = latest.cogs + latest.opex + latest.payroll + latest.other_costs + marketing_expense
-        gross_profit = latest.revenue - latest.cogs
+        cogs = latest.cogs or 0
+        opex = latest.opex or 0
+        payroll = latest.payroll or 0
+        other_costs = latest.other_costs or 0
+        total_costs = cogs + opex + payroll + other_costs + marketing_expense
+        # Revenue's column default is 0. NULL is a hole, not "unknown" the way
+        # cash_balance is — a missing revenue must not raise on `-` / `>`.
+        revenue = latest.revenue or 0
+        gross_profit = revenue - cogs
         
-        metrics["gross_margin"] = (gross_profit / latest.revenue * 100) if latest.revenue > 0 else 0
-        metrics["operating_margin"] = ((latest.revenue - total_costs) / latest.revenue * 100) if latest.revenue > 0 else 0
+        metrics["gross_margin"] = (gross_profit / revenue * 100) if revenue > 0 else 0
+        metrics["operating_margin"] = ((revenue - total_costs) / revenue * 100) if revenue > 0 else 0
         
-        net_burn = total_costs - latest.revenue
+        net_burn = total_costs - revenue
         metrics["net_burn"] = net_burn
         metrics["total_expenses"] = total_costs
         metrics["is_profitable"] = net_burn < 0
@@ -157,8 +167,8 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
             metrics["revenue_growth_mom"] = user_entered_growth
         elif len(financials) >= 2:
             prev = financials[1]
-            if prev.revenue > 0:
-                metrics["revenue_growth_mom"] = ((latest.revenue - prev.revenue) / prev.revenue) * 100
+            if prev.revenue and prev.revenue > 0:
+                metrics["revenue_growth_mom"] = (((latest.revenue or 0) - prev.revenue) / prev.revenue) * 100
             else:
                 metrics["revenue_growth_mom"] = 0
         else:
@@ -167,11 +177,17 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
         if len(financials) >= 2:
             prev = financials[1]
             prev_marketing = getattr(prev, 'marketing_expense', None) or 0
-            prev_burn = (prev.cogs + prev.opex + prev.payroll + prev.other_costs + prev_marketing) - prev.revenue
+            prev_burn = (
+                (prev.cogs or 0)
+                + (prev.opex or 0)
+                + (prev.payroll or 0)
+                + (prev.other_costs or 0)
+                + prev_marketing
+            ) - (prev.revenue or 0)
             burn_change = net_burn - prev_burn
             metrics["burn_change"] = burn_change
             
-            net_new_arr = (latest.revenue - prev.revenue) * 12
+            net_new_arr = ((latest.revenue or 0) - (prev.revenue or 0)) * 12
             metrics["net_new_arr"] = net_new_arr
         else:
             # Only set growth to 0 if not already set from user input
@@ -182,8 +198,8 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
         
         if len(financials) >= 12:
             prev_year = financials[11]
-            if prev_year.revenue > 0:
-                metrics["revenue_growth_yoy"] = ((latest.revenue - prev_year.revenue) / prev_year.revenue) * 100
+            if prev_year.revenue and prev_year.revenue > 0:
+                metrics["revenue_growth_yoy"] = (((latest.revenue or 0) - prev_year.revenue) / prev_year.revenue) * 100
             else:
                 metrics["revenue_growth_yoy"] = 0
         elif len(financials) >= 2:
@@ -267,7 +283,7 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
         customer_revenue = {}
         for txn in transactions:
             cid = txn.customer_id or "unknown"
-            customer_revenue[cid] = customer_revenue.get(cid, 0) + txn.amount
+            customer_revenue[cid] = customer_revenue.get(cid, 0) + (txn.amount or 0)
         
         total_revenue = sum(customer_revenue.values())
         sorted_customers = sorted(customer_revenue.values(), reverse=True)
@@ -320,7 +336,9 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
 
     # Unit Economics Calculations
     # Calculate MRR/ARR from monthly revenue
-    mrr = metrics.get("monthly_revenue", 0)
+    # Present-and-None is not the same as a missing key. `.get(..., 0)` leaves
+    # None, and `None * 12` raises before the forecast running total is reached.
+    mrr = metrics.get("monthly_revenue") or 0
     metrics["mrr"] = mrr
     metrics["arr"] = mrr * 12
     
@@ -360,7 +378,7 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
     estimated_metrics.extend(["churn_rate_customer", "churn_rate_revenue", "churn_rate"])
     
     # CAC, LTV, LTV:CAC, Payback calculations with sensibility checks
-    marketing_spend = metrics.get("payroll", 0) * 0.3 + (metrics.get("opex", 0) * 0.4)  # Estimate marketing
+    marketing_spend = (metrics.get("payroll") or 0) * 0.3 + ((metrics.get("opex") or 0) * 0.4)  # Estimate marketing
     new_customers_per_month = max(1, (metrics.get("customer_count", 150) or 150) * 0.08)  # ~8% new customers
     
     if marketing_spend > 0 and new_customers_per_month > 0:
@@ -461,8 +479,9 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
             metrics["headcount"] = stored_headcount
         else:
             avg_salary = 8000
-            metrics["headcount"] = max(1, int(metrics.get("payroll", 0) / avg_salary))
-            if metrics.get("payroll", 0) > 0:
+            payroll_amount = metrics.get("payroll") or 0
+            metrics["headcount"] = max(1, int(payroll_amount / avg_salary))
+            if payroll_amount > 0:
                 estimated_metrics.append("headcount")
         
         metrics["planned_hires"] = 0
@@ -475,7 +494,7 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
         metrics["planned_hires"] = 0
         metrics["revenue_per_employee"] = None
     
-    if not metrics.get("gross_margin") and metrics.get("monthly_revenue", 0) > 0:
+    if not metrics.get("gross_margin") and (metrics.get("monthly_revenue") or 0) > 0:
         if metrics.get("cogs") is not None:
             metrics["gross_margin"] = ((metrics["monthly_revenue"] - metrics["cogs"]) / metrics["monthly_revenue"]) * 100
             estimated_metrics.append("gross_margin")
@@ -486,7 +505,8 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
     if financials and len(financials) > 0:
         latest = financials[0]
         monthly_burn = metrics.get("net_burn", 0)
-        monthly_rev = metrics.get("monthly_revenue", 0)
+        # Key may be present and None; `.get(..., 0)` does not replace that.
+        monthly_rev = metrics.get("monthly_revenue") or 0
         # P0 FIX: Clamp growth rate to prevent exponential explosion
         raw_growth = (metrics.get("revenue_growth_mom", 5) or 5)
         # If growth rate > 100%, it's likely a data error - clamp to 100% max
@@ -495,27 +515,47 @@ def compute_truth_scan(company: Company, db: Session) -> Dict[str, Any]:
         
         # Include marketing_expense in total monthly expenses
         marketing_exp = getattr(latest, 'marketing_expense', None) or 0
-        base_expenses = latest.cogs + latest.opex + latest.payroll + latest.other_costs + marketing_exp
-        
-        cash_flow_forecast = []
-        current_cash = latest.cash_balance
-        for month in range(1, 13):
-            projected_revenue = monthly_rev * ((1 + growth_rate) ** month)
-            # P0 FIX: Clamp to prevent astronomical values
-            projected_revenue = min(projected_revenue, 1e12)
-            projected_expenses = base_expenses * 1.02 ** month
-            # P0 FIX: Clamp expenses too
-            projected_expenses = min(projected_expenses, 1e12)
-            net_flow = projected_revenue - projected_expenses
-            current_cash += net_flow
-            cash_flow_forecast.append({
-                "month": month,
-                "inflow": round(projected_revenue),
-                "outflow": round(projected_expenses),
-                "net": round(net_flow),
-                "cash_balance": round(current_cash)
-            })
-        metrics["cash_flow_forecast"] = cash_flow_forecast
+        # Same nullable expense buckets as total_costs. marketing_expense was
+        # already coerced; a None sibling used to raise on `+` before the
+        # cash running total was reached.
+        base_expenses = (
+            (latest.cogs or 0)
+            + (latest.opex or 0)
+            + (latest.payroll or 0)
+            + (latest.other_costs or 0)
+            + marketing_exp
+        )
+
+        # cash_balance NULL means "not provided", not zero. See
+        # FinancialRecord.cash_balance. The loop used to do
+        # `current_cash += net_flow` with current_cash is None, which raised
+        # TypeError: unsupported operand type(s) for +=: 'NoneType' and 'float'
+        # and failed the scheduled refresh. Starting the total at 0 would
+        # publish a 12-month out-of-cash forecast (the chart treats a
+        # non-positive balance as depleted). Omit the series instead; the
+        # client already renders a null forecast as "no data".
+        if latest.cash_balance is None:
+            metrics["cash_flow_forecast"] = None
+        else:
+            cash_flow_forecast = []
+            current_cash = latest.cash_balance
+            for month in range(1, 13):
+                projected_revenue = monthly_rev * ((1 + growth_rate) ** month)
+                # P0 FIX: Clamp to prevent astronomical values
+                projected_revenue = min(projected_revenue, 1e12)
+                projected_expenses = base_expenses * 1.02 ** month
+                # P0 FIX: Clamp expenses too
+                projected_expenses = min(projected_expenses, 1e12)
+                net_flow = projected_revenue - projected_expenses
+                current_cash += net_flow
+                cash_flow_forecast.append({
+                    "month": month,
+                    "inflow": round(projected_revenue),
+                    "outflow": round(projected_expenses),
+                    "net": round(net_flow),
+                    "cash_balance": round(current_cash)
+                })
+            metrics["cash_flow_forecast"] = cash_flow_forecast
     else:
         metrics["cash_flow_forecast"] = None
     
@@ -569,10 +609,12 @@ def compute_data_confidence(metrics: Dict, has_financials: bool, has_transaction
         # Base score for having any financial data
         score += 25
         
-        # Additional points for having key metrics
-        if metrics.get("monthly_revenue", 0) > 0:
+        # Additional points for having key metrics.
+        # `.get(..., 0)` does not replace a stored None, and `None > 0` raises.
+        # Missing cash is unknown, not a balance, so it earns no points.
+        if (metrics.get("monthly_revenue") or 0) > 0:
             score += 10
-        if metrics.get("cash_balance", 0) > 0:
+        if (metrics.get("cash_balance") or 0) > 0:
             score += 10
         if metrics.get("revenue_growth_mom") is not None and metrics.get("revenue_growth_mom") != 0:
             score += 5
@@ -586,7 +628,7 @@ def compute_data_confidence(metrics: Dict, has_financials: bool, has_transaction
                 expense_breakdown.get("marketing", 0),
                 expense_breakdown.get("operating", 0),
                 expense_breakdown.get("other", 0),
-            ] if v > 0)
+            ] if (v or 0) > 0)
             score += min(15, expense_fields_filled * 3)  # Up to 15 points for all 5 categories
         
         # Points for having gross margin
