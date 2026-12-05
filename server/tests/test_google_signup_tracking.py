@@ -104,6 +104,39 @@ def test_returning_google_user_is_not_counted_again(env):
     slack.assert_not_called()
 
 
+def test_simulator_tags_survive_google_and_do_not_go_to_google(env):
+    """The tags the simulator CTA stores are the same query Google start already accepts.
+
+    They stay beside the OAuth state. Google's own redirect URL does not
+    carry them, and the new-user event receives them after the callback.
+    """
+    client, _ = env
+    start = client.get(
+        "/api/auth/google/start?utm_source=survival_simulator&utm_campaign=sim_to_account",
+        follow_redirects=False,
+    )
+    location = start.headers["location"]
+    assert "accounts.google.com" in location
+    assert "survival_simulator" not in location
+    assert "sim_to_account" not in location
+    state = parse_qs(urlparse(location).query)["state"][0]
+    post, get = _google("sim@brand.in")
+    with post, get, \
+            patch("server.services.activation.emit_signup_completed") as emit, \
+            patch("server.email.onboarding_sequence.enroll_new_signup"), \
+            patch("server.email.service.send_slack_signup_notification"):
+        res = client.get(
+            f"/api/auth/google/callback?code=c&state={state}",
+            follow_redirects=False,
+        )
+    assert res.status_code == 302
+    assert emit.call_args.kwargs["attribution"] == {
+        "utm_source": "survival_simulator",
+        "utm_campaign": "sim_to_account",
+    }
+    assert emit.call_args.kwargs["method"] == "google"
+
+
 def test_attribution_never_goes_to_google():
     request = MagicMock()
     request.headers.get.return_value = None
